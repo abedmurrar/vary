@@ -1,8 +1,15 @@
+'use strict'
 
-var assert = require('assert')
-var http = require('http')
-var request = require('supertest')
-var vary = require('..')
+// vary 1.1.2's test suite, on node:test. 1.1.2 ran vary() in an http server
+// and read the response with supertest; here it runs on a ServerResponse
+// made without a server or a socket, which has the same getHeader() and
+// setHeader(), and the header is read back with getHeader(). An error the
+// server sent as a 500 is an error vary() throws.
+
+const { describe, it } = require('node:test')
+const assert = require('node:assert')
+const http = require('node:http')
+const vary = require('..')
 
 describe('vary(res, field)', function () {
   describe('arguments', function () {
@@ -17,226 +24,150 @@ describe('vary(res, field)', function () {
     })
 
     describe('field', function () {
-      it('should be required', function (done) {
-        request(createServer(callVary()))
-        .get('/')
-        .expect(500, /field.*required/, done)
+      it('should be required', function () {
+        assert.throws(callVary(), /field.*required/)
       })
 
-      it('should accept string', function (done) {
-        request(createServer(callVary('foo')))
-        .get('/')
-        .expect(200, done)
+      it('should accept string', function () {
+        assert.doesNotThrow(callVary('foo'))
       })
 
-      it('should accept array of string', function (done) {
-        request(createServer(callVary(['foo', 'bar'])))
-        .get('/')
-        .expect(200, done)
+      it('should accept array of string', function () {
+        assert.doesNotThrow(callVary(['foo', 'bar']))
       })
 
-      it('should accept string that is Vary header', function (done) {
-        request(createServer(callVary('foo, bar')))
-        .get('/')
-        .expect(200, done)
+      it('should accept string that is Vary header', function () {
+        assert.doesNotThrow(callVary('foo, bar'))
       })
 
-      it('should not allow separator ":"', function (done) {
-        request(createServer(callVary('invalid:header')))
-        .get('/')
-        .expect(500, /field.*contains.*invalid/, done)
+      it('should not allow separator ":"', function () {
+        assert.throws(callVary('invalid:header'), /field.*contains.*invalid/)
       })
 
-      it('should not allow separator " "', function (done) {
-        request(createServer(callVary('invalid header')))
-        .get('/')
-        .expect(500, /field.*contains.*invalid/, done)
+      it('should not allow separator " "', function () {
+        assert.throws(callVary('invalid header'), /field.*contains.*invalid/)
       })
     })
   })
 
   describe('when no Vary', function () {
-    it('should set value', function (done) {
-      request(createServer(callVary('Origin')))
-      .get('/')
-      .expect('Vary', 'Origin')
-      .expect(200, done)
+    it('should set value', function () {
+      assert.strictEqual(callVary('Origin')().getHeader('Vary'), 'Origin')
     })
 
-    it('should set value with multiple calls', function (done) {
-      request(createServer(callVary(['Origin', 'User-Agent'])))
-      .get('/')
-      .expect('Vary', 'Origin, User-Agent')
-      .expect(200, done)
+    it('should set value with multiple calls', function () {
+      assert.strictEqual(callVary(['Origin', 'User-Agent'])().getHeader('Vary'), 'Origin, User-Agent')
     })
 
-    it('should preserve case', function (done) {
-      request(createServer(callVary(['ORIGIN', 'user-agent', 'AccepT'])))
-      .get('/')
-      .expect('Vary', 'ORIGIN, user-agent, AccepT')
-      .expect(200, done)
+    it('should preserve case', function () {
+      assert.strictEqual(callVary(['ORIGIN', 'user-agent', 'AccepT'])().getHeader('Vary'), 'ORIGIN, user-agent, AccepT')
     })
 
-    it('should not set Vary on empty array', function (done) {
-      request(createServer(callVary([])))
-      .get('/')
-      .expect(shouldNotHaveHeader('Vary'))
-      .expect(200, done)
+    it('should not set Vary on empty array', function () {
+      shouldNotHaveHeader(callVary([])(), 'Vary')
     })
   })
 
   describe('when existing Vary', function () {
-    it('should set value', function (done) {
-      request(createServer(alterVary('Accept', 'Origin')))
-      .get('/')
-      .expect('Vary', 'Accept, Origin')
-      .expect(200, done)
+    it('should set value', function () {
+      assert.strictEqual(alterVary('Accept', 'Origin')().getHeader('Vary'), 'Accept, Origin')
     })
 
-    it('should set value with multiple calls', function (done) {
-      var server = createServer(function (req, res) {
-        res.setHeader('Vary', 'Accept')
-        vary(res, 'Origin')
-        vary(res, 'User-Agent')
-      })
-      request(server)
-      .get('/')
-      .expect('Vary', 'Accept, Origin, User-Agent')
-      .expect(200, done)
+    it('should set value with multiple calls', function () {
+      const res = createRes()
+      res.setHeader('Vary', 'Accept')
+      vary(res, 'Origin')
+      vary(res, 'User-Agent')
+      assert.strictEqual(res.getHeader('Vary'), 'Accept, Origin, User-Agent')
     })
 
-    it('should not duplicate existing value', function (done) {
-      request(createServer(alterVary('Accept', 'Accept')))
-      .get('/')
-      .expect('Vary', 'Accept')
-      .expect(200, done)
+    it('should not duplicate existing value', function () {
+      assert.strictEqual(alterVary('Accept', 'Accept')().getHeader('Vary'), 'Accept')
     })
 
-    it('should compare case-insensitive', function (done) {
-      request(createServer(alterVary('Accept', 'accEPT')))
-      .get('/')
-      .expect('Vary', 'Accept')
-      .expect(200, done)
+    it('should compare case-insensitive', function () {
+      assert.strictEqual(alterVary('Accept', 'accEPT')().getHeader('Vary'), 'Accept')
     })
 
-    it('should preserve case', function (done) {
-      request(createServer(alterVary('AccepT', ['accEPT', 'ORIGIN'])))
-      .get('/')
-      .expect('Vary', 'AccepT, ORIGIN')
-      .expect(200, done)
+    it('should preserve case', function () {
+      assert.strictEqual(alterVary('AccepT', ['accEPT', 'ORIGIN'])().getHeader('Vary'), 'AccepT, ORIGIN')
     })
   })
 
   describe('when existing Vary as array', function () {
-    it('should set value', function (done) {
-      request(createServer(alterVary(['Accept', 'Accept-Encoding'], 'Origin')))
-      .get('/')
-      .expect('Vary', 'Accept, Accept-Encoding, Origin')
-      .expect(200, done)
+    it('should set value', function () {
+      assert.strictEqual(
+        alterVary(['Accept', 'Accept-Encoding'], 'Origin')().getHeader('Vary'),
+        'Accept, Accept-Encoding, Origin'
+      )
     })
 
-    it('should not duplicate existing value', function (done) {
-      request(createServer(alterVary(['Accept', 'Accept-Encoding'], ['accept', 'origin'])))
-      .get('/')
-      .expect('Vary', 'Accept, Accept-Encoding, origin')
-      .expect(200, done)
+    it('should not duplicate existing value', function () {
+      assert.strictEqual(
+        alterVary(['Accept', 'Accept-Encoding'], ['accept', 'origin'])().getHeader('Vary'),
+        'Accept, Accept-Encoding, origin'
+      )
     })
   })
 
   describe('when Vary: *', function () {
-    it('should set value', function (done) {
-      request(createServer(callVary('*')))
-      .get('/')
-      .expect('Vary', '*')
-      .expect(200, done)
+    it('should set value', function () {
+      assert.strictEqual(callVary('*')().getHeader('Vary'), '*')
     })
 
-    it('should act as if all values alread set', function (done) {
-      request(createServer(alterVary('*', ['Origin', 'User-Agent'])))
-      .get('/')
-      .expect('Vary', '*')
-      .expect(200, done)
+    it('should act as if all values alread set', function () {
+      assert.strictEqual(alterVary('*', ['Origin', 'User-Agent'])().getHeader('Vary'), '*')
     })
 
-    it('should erradicate existing values', function (done) {
-      request(createServer(alterVary('Accept, Accept-Encoding', '*')))
-      .get('/')
-      .expect('Vary', '*')
-      .expect(200, done)
+    it('should erradicate existing values', function () {
+      assert.strictEqual(alterVary('Accept, Accept-Encoding', '*')().getHeader('Vary'), '*')
     })
 
-    it('should update bad existing header', function (done) {
-      request(createServer(alterVary('Accept, Accept-Encoding, *', 'Origin')))
-      .get('/')
-      .expect('Vary', '*')
-      .expect(200, done)
+    it('should update bad existing header', function () {
+      assert.strictEqual(alterVary('Accept, Accept-Encoding, *', 'Origin')().getHeader('Vary'), '*')
     })
   })
 
   describe('when field is string', function () {
-    it('should set value', function (done) {
-      request(createServer(callVary('Accept')))
-      .get('/')
-      .expect('Vary', 'Accept')
-      .expect(200, done)
+    it('should set value', function () {
+      assert.strictEqual(callVary('Accept')().getHeader('Vary'), 'Accept')
     })
 
-    it('should set value when vary header', function (done) {
-      request(createServer(callVary('Accept, Accept-Encoding')))
-      .get('/')
-      .expect('Vary', 'Accept, Accept-Encoding')
-      .expect(200, done)
+    it('should set value when vary header', function () {
+      assert.strictEqual(callVary('Accept, Accept-Encoding')().getHeader('Vary'), 'Accept, Accept-Encoding')
     })
 
-    it('should acept LWS', function (done) {
-      request(createServer(callVary('  Accept     ,     Origin    ')))
-      .get('/')
-      .expect('Vary', 'Accept, Origin')
-      .expect(200, done)
+    it('should acept LWS', function () {
+      assert.strictEqual(callVary('  Accept     ,     Origin    ')().getHeader('Vary'), 'Accept, Origin')
     })
 
-    it('should handle contained *', function (done) {
-      request(createServer(callVary('Accept,*')))
-      .get('/')
-      .expect('Vary', '*')
-      .expect(200, done)
+    it('should handle contained *', function () {
+      assert.strictEqual(callVary('Accept,*')().getHeader('Vary'), '*')
     })
   })
 
   describe('when field is array', function () {
-    it('should set value', function (done) {
-      request(createServer(callVary(['Accept', 'Accept-Language'])))
-      .get('/')
-      .expect('Vary', 'Accept, Accept-Language')
-      .expect(200, done)
+    it('should set value', function () {
+      assert.strictEqual(callVary(['Accept', 'Accept-Language'])().getHeader('Vary'), 'Accept, Accept-Language')
     })
 
-    it('should ignore double-entries', function (done) {
-      request(createServer(callVary(['Accept', 'Accept'])))
-      .get('/')
-      .expect('Vary', 'Accept')
-      .expect(200, done)
+    it('should ignore double-entries', function () {
+      assert.strictEqual(callVary(['Accept', 'Accept'])().getHeader('Vary'), 'Accept')
     })
 
-    it('should be case-insensitive', function (done) {
-      request(createServer(callVary(['Accept', 'ACCEPT'])))
-      .get('/')
-      .expect('Vary', 'Accept')
-      .expect(200, done)
+    it('should be case-insensitive', function () {
+      assert.strictEqual(callVary(['Accept', 'ACCEPT'])().getHeader('Vary'), 'Accept')
     })
 
-    it('should handle contained *', function (done) {
-      request(createServer(callVary(['Origin', 'User-Agent', '*', 'Accept'])))
-      .get('/')
-      .expect('Vary', '*')
-      .expect(200, done)
+    it('should handle contained *', function () {
+      assert.strictEqual(callVary(['Origin', 'User-Agent', '*', 'Accept'])().getHeader('Vary'), '*')
     })
 
-    it('should handle existing values', function (done) {
-      request(createServer(alterVary('Accept, Accept-Encoding', ['origin', 'accept', 'accept-charset'])))
-      .get('/')
-      .expect('Vary', 'Accept, Accept-Encoding, origin, accept-charset')
-      .expect(200, done)
+    it('should handle existing values', function () {
+      assert.strictEqual(
+        alterVary('Accept, Accept-Encoding', ['origin', 'accept', 'accept-charset'])().getHeader('Vary'),
+        'Accept, Accept-Encoding, origin, accept-charset'
+      )
     })
   })
 })
@@ -375,40 +306,160 @@ describe('vary.append(header, field)', function () {
     })
 
     it('should handle existing values', function () {
-      assert.equal(vary.append('Accept, Accept-Encoding', ['origin', 'accept', 'accept-charset']), 'Accept, Accept-Encoding, origin, accept-charset')
+      assert.equal(
+        vary.append('Accept, Accept-Encoding', ['origin', 'accept', 'accept-charset']),
+        'Accept, Accept-Encoding, origin, accept-charset'
+      )
     })
   })
 })
 
-function alterVary (header, field) {
-  return function call (req, res) {
-    res.setHeader('Vary', header)
-    vary(res, field)
-  }
-}
-
-function callVary (field) {
-  return function call (req, res) {
-    vary(res, field)
-  }
-}
-
-function createServer (fn) {
-  return http.createServer(function onRequest (req, res) {
-    try {
-      fn(req, res)
-      res.statusCode = 200
-    } catch (err) {
-      res.statusCode = 500
-      res.write(err.message)
-    } finally {
-      res.end()
+describe('vary(res, field) beyond the 1.1.2 suite', function () {
+  it('should need both getHeader and setHeader, and not call either without the other', function () {
+    for (const res of [null, undefined, 0, '', { getHeader: logged() }, { setHeader: logged() }]) {
+      assert.throws(() => vary(res, 'Origin'), { name: 'TypeError', message: 'res argument is required' })
+      if (res) assert.strictEqual((res.getHeader || res.setHeader).calls.length, 0)
     }
   })
+
+  it('should call getHeader and setHeader as methods of res, with "Vary"', function () {
+    const res = { getHeader: logged('Accept'), setHeader: logged() }
+    vary(res, 'Origin')
+    assert.deepStrictEqual(res.getHeader.calls, [{ self: res, args: ['Vary'] }])
+    assert.deepStrictEqual(res.setHeader.calls, [{ self: res, args: ['Vary', 'Accept, Origin'] }])
+  })
+
+  it('should read the header before it checks the field', function () {
+    const res = { getHeader: logged(), setHeader: logged() }
+    assert.throws(() => vary(res, 'bad header'), /field.*contains.*invalid/)
+    assert.strictEqual(res.getHeader.calls.length, 1)
+    assert.strictEqual(res.setHeader.calls.length, 0)
+  })
+
+  it('should not call setHeader when the header stays empty', function () {
+    for (const value of [undefined, '', null, 0, false]) {
+      const res = { getHeader: logged(value), setHeader: logged() }
+      vary(res, [])
+      assert.strictEqual(res.setHeader.calls.length, 0)
+    }
+  })
+
+  it('should set an unchanged header again', function () {
+    const res = { getHeader: logged('Accept'), setHeader: logged() }
+    vary(res, 'accept')
+    assert.deepStrictEqual(res.setHeader.calls[0].args, ['Vary', 'Accept'])
+  })
+
+  it('should join an array header with ", ", and convert any other value with String()', function () {
+    const cases = [
+      [['Accept', 'Accept-Encoding'], 'Accept, Accept-Encoding, Origin'],
+      [['Accept, *'], '*'],
+      [[], 'Origin'],
+      [42, '42, Origin'],
+      [true, 'true, Origin'],
+      [{ toString: () => 'Accept' }, 'Accept, Origin']
+    ]
+    for (const [value, expected] of cases) {
+      const res = { getHeader: logged(value), setHeader: logged() }
+      vary(res, 'Origin')
+      assert.deepStrictEqual(res.setHeader.calls[0].args, ['Vary', expected])
+    }
+  })
+
+  it('should throw what getHeader and setHeader throw', function () {
+    const thrower = () => {
+      throw new RangeError('nope')
+    }
+    assert.throws(() => vary({ getHeader: thrower, setHeader: logged() }, 'Origin'), RangeError)
+    assert.throws(() => vary({ getHeader: logged(), setHeader: thrower }, 'Origin'), RangeError)
+  })
+
+  it('should throw a TypeError when getHeader is not a function', function () {
+    assert.throws(() => vary({ getHeader: 1, setHeader: logged() }, 'Origin'), {
+      name: 'TypeError',
+      message: 'res.getHeader is not a function'
+    })
+  })
+})
+
+describe('vary.append(header, field) beyond the 1.1.2 suite', function () {
+  it('should take any header string, even one that is not a valid Vary header', function () {
+    assert.strictEqual(vary.append('a b', 'C'), 'a b, C')
+    assert.strictEqual(vary.append(', ,', 'C'), ', ,, C')
+    assert.strictEqual(vary.append('   ', 'C'), '   , C')
+    assert.strictEqual(vary.append('A,,B', 'b'), 'A,,B')
+  })
+
+  it('should check every field before anything else, even for header *', function () {
+    assert.throws(() => vary.append('*', 'a b'), /field.*contains.*invalid/)
+    assert.strictEqual(vary.append('*', 'Origin'), '*')
+  })
+
+  it('should not take an empty field in a list', function () {
+    for (const field of ['A,,B', 'A,', ',A', ' ', 'A B']) {
+      assert.throws(() => vary.append('', field), /field.*contains.*invalid/)
+    }
+  })
+
+  it('should take any truthy field that is not an array through String()', function () {
+    assert.strictEqual(vary.append('', 5), '5')
+    assert.strictEqual(vary.append('', true), 'true')
+    assert.strictEqual(vary.append('', new String('Accept')), 'Accept')
+    assert.strictEqual(vary.append('', { toString: () => 'A, B' }), 'A, B')
+    assert.throws(() => vary.append('', Symbol('x')), /field.*contains.*invalid/)
+    assert.throws(() => vary.append('', {}), /field.*contains.*invalid/)
+  })
+
+  it('should not take a falsy field', function () {
+    for (const field of [undefined, null, '', 0, false, Number.NaN]) {
+      assert.throws(() => vary.append('Accept', field), { name: 'TypeError', message: 'field argument is required' })
+    }
+  })
+
+  it('should use the items of an array field as they are', function () {
+    assert.throws(() => vary.append('', [5]), { name: 'TypeError', message: 'fields[i].toLowerCase is not a function' })
+    assert.throws(() => vary.append('', [Symbol('x')]), TypeError)
+    assert.throws(() => vary.append('', [undefined]), TypeError)
+    assert.throws(() => vary.append('', ['A, B']), /field.*contains.*invalid/)
+    // a String object is not '*', and becomes the result as it is
+    assert.strictEqual(vary.append('', [new String('*')]).valueOf(), '*')
+    assert.strictEqual(typeof vary.append('', [new String('A')]), 'object')
+    assert.strictEqual(vary.append('B', [new String('A')]), 'B, A')
+  })
+})
+
+function alterVary(header, field) {
+  return function call() {
+    const res = createRes()
+    res.setHeader('Vary', header)
+    vary(res, field)
+    return res
+  }
 }
 
-function shouldNotHaveHeader (header) {
-  return function (res) {
-    assert.ok(!(header.toLowerCase() in res.headers), 'should not have header ' + header)
+function callVary(field) {
+  return function call() {
+    const res = createRes()
+    vary(res, field)
+    return res
   }
+}
+
+function createRes() {
+  return new http.ServerResponse(new http.IncomingMessage())
+}
+
+function shouldNotHaveHeader(res, header) {
+  assert.ok(!res.hasHeader(header), 'should not have header ' + header)
+}
+
+// a method that returns `value` and records each call: `this` and the
+// arguments
+function logged(value) {
+  const fn = function (...args) {
+    fn.calls.push({ self: this, args: args })
+    return value
+  }
+  fn.calls = []
+  return fn
 }
